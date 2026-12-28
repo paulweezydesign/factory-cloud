@@ -1,0 +1,47 @@
+# Layer 1 Shift-Left Back-Pressure Pre-Commit Hooks (<5s local feedback)
+fail_fast: false
+default_stages: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff (lint + McCabe CC<=10)
+        entry: uv run ruff check --force-exclude
+        language: system
+        types: [python]
+        require_serial: true
+
+      - id: mypy
+        name: mypy --strict (type boundary check)
+        entry: uv run mypy --strict src
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: gitleaks
+        name: gitleaks (zero static secrets)
+        entry: gitleaks protect --staged --no-banner --exit-code 1
+        language: system
+        pass_filenames: false
+
+      - id: lint-arch
+        name: factory-cloud lint-arch (6-layer AST DAG & peer isolation)
+        entry: uv run factory-cloud lint-arch --json
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: lint-slop
+        name: factory-cloud lint-slop (SLOP-001..006 & AGENTS.md < 100 lines)
+        entry: uv run factory-cloud lint-slop --json
+        language: system
+        types_or: [python, markdown]
+        pass_filenames: false
+
+      - id: lockfile-check
+        name: factory-cloud check-supply-chain (uv.lock SHA-256 & >=24h age)
+        entry: uv run factory-cloud check-supply-chain --json
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false

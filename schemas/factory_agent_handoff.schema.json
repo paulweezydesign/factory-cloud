@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FactoryAgentHandoff",
+  "type": "object",
+  "required": [
+    "goal_id",
+    "attempt_number",
+    "from_role",
+    "to_role",
+    "status",
+    "confidence_score",
+    "constraints_checked",
+    "discovered_facts",
+    "changed_files",
+    "side_effects_verified",
+    "open_questions",
+    "reconciled_disagreements"
+  ],
+  "properties": {
+    "goal_id": {
+      "type": "string",
+      "description": "Immutable Stage-1 Goal ID preventing FM-2.3 task derailment"
+    },
+    "attempt_number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2
+    },
+    "from_role": {
+      "enum": ["coordinator", "analyst", "implementer", "verifier"]
+    },
+    "to_role": {
+      "enum": ["coordinator", "analyst", "implementer", "verifier", "human_gate"]
+    },
+    "status": {
+      "enum": [
+        "PROCEED",
+        "NEEDS_CLARIFICATION",
+        "UNSOLVABLE",
+        "READY_FOR_VERIFICATION",
+        "VERIFIED_PASS",
+        "VERIFIED_FAIL"
+      ],
+      "description": "Explicit UNSOLVABLE/NEEDS_CLARIFICATION exits prevent FM-1.5 infinite loops and FM-2.2 guessing"
+    },
+    "confidence_score": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "constraints_checked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["constraint_id", "satisfied", "evidence"],
+        "properties": {
+          "constraint_id": { "type": "string" },
+          "satisfied": { "type": "boolean" },
+          "evidence": { "type": "string" }
+        }
+      },
+      "description": "Forces explicit negative-constraint verification (mitigates FM-1.1)"
+    },
+    "discovered_facts": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Mandatory externalization of API rules, formats, env dependencies (mitigates FM-2.4 withholding)"
+    },
+    "changed_files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256_after", "diff_loc"],
+        "properties": {
+          "path": { "type": "string" },
+          "sha256_after": { "type": "string" },
+          "diff_loc": { "type": "integer" }
+        }
+      }
+    },
+    "side_effects_verified": {
+      "type": "object",
+      "required": ["git_diff_nonempty", "disk_hashes_verified", "commands_run"],
+      "properties": {
+        "git_diff_nonempty": { "type": "boolean" },
+        "disk_hashes_verified": { "type": "boolean" },
+        "commands_run": { "type": "array", "items": { "type": "string" } }
+      },
+      "description": "Deterministic disk/DB proof replacing verbal 'done' claims (mitigates FM-3.1 & FM-2.6)"
+    },
+    "open_questions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "reconciled_disagreements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["peer_claim", "resolution", "evidence_ref"],
+        "properties": {
+          "peer_claim": { "type": "string" },
+          "resolution": { "enum": ["ACCEPTED", "OVERRIDDEN_WITH_PROOF"] },
+          "evidence_ref": { "type": "string" }
+        }
+      },
+      "description": "Prevents FM-2.5 silently ignoring valid peer evidence"
+    }
+  }
+}

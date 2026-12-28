@@ -1,0 +1,150 @@
+name: Factory Back-Pressure Verification
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+      - "factory/**"
+
+concurrency:
+  group: factory-backpressure-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  gate-0-governance:
+    name: "Gate 0: Anti-Tamper, PR LOC (200-400) & Disclosure"
+    runs-on: ubuntu-latest
+    outputs:
+      changed_files_json: ${{ steps.diff.outputs.changed_files_json }}
+      diff_loc: ${{ steps.diff.outputs.diff_loc }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute PR diff paths and LOC
+        id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BASE_SHA}" ] || [ "${BASE_SHA}" = "0000000000000000000000000000000000000000" ]; then
+            BASE_REF="HEAD~1"
+          else
+            BASE_REF="${BASE_SHA}"
+          fi
+          mapfile -t CHANGED < <(git diff --name-only "${BASE_REF}...HEAD" || true)
+          DIFF_LOC=$(git diff --numstat "${BASE_REF}...HEAD" | awk '{a+=$1+$2} END {print a+0}')
+          CHANGED_JSON=$(printf '%s\n' "${CHANGED[@]}" | jq -R . | jq -s -c 'map(select(length > 0))')
+          echo "changed_files_json=${CHANGED_JSON}" >> "$GITHUB_OUTPUT"
+          echo "diff_loc=${DIFF_LOC}" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv & sync locked environment
+        uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+
+      - name: Run Gate 0 PR Governance Checks
+        shell: bash
+        env:
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          PR_AUTHOR: ${{ github.actor }}
+          CHANGED_JSON: ${{ steps.diff.outputs.changed_files_json }}
+          DIFF_LOC: ${{ steps.diff.outputs.diff_loc }}
+        run: |
+          set -euo pipefail
+          uv run factory-cloud check-pr-gates --json \
+            --changed-files-json "${CHANGED_JSON}" \
+            --diff-loc "${DIFF_LOC}" \
+            --labels-json "${PR_LABELS_JSON:-[]}"
+
+  layer-1-static-arch:
+    name: "Layer 1: Static Analysis, Secrets & 6-Layer AST DAG"
+    needs: [gate-0-governance]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Ruff lint & McCabe CC <= 10
+        run: uv run ruff check src tests
+      - name: Mypy strict type boundary check
+        run: uv run mypy --strict src
+      - name: Gitleaks zero-secret verification
+        uses: gitleaks/gitleaks-action@v2
+      - name: 6-Layer AST dependency linter (ARCH-xxx)
+        run: uv run factory-cloud lint-arch --json
+
+  layer-2-anti-slop:
+    name: "Layer 2: Structural Anti-Slop AST Rules (SLOP-001..006)"
+    needs: [gate-0-governance, layer-1-static-arch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Run Anti-Slop AST Linter & AGENTS.md < 100 check
+        run: uv run factory-cloud lint-slop --json
+
+  layer-3-supply-chain-tests-mutation:
+    name: "Layer 3: Supply-Chain (<24h/SHA-256), Property, Holdout & Diff Mutation"
+    needs: [gate-0-governance, layer-1-static-arch]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Supply-chain uv.lock SHA-256, <24h age & dependency-review gate
+        env:
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: uv run factory-cloud check-supply-chain --json --labels-json "${PR_LABELS_JSON:-[]}"
+      - name: Run Unit, Hypothesis Property & Read-Only Holdout Tests
+        run: |
+          mkdir -p .factory/ci_tmp/pytest
+          TMPDIR="$PWD/.factory/ci_tmp" uv run pytest \
+            --basetemp="$PWD/.factory/ci_tmp/pytest" \
+            tests/unit tests/property tests/holdout -q
+      - name: Diff-scoped mutmut gate (>=70% critical / >=50% standard)
+        env:
+          CHANGED_JSON: ${{ needs.gate-0-governance.outputs.changed_files_json }}
+        run: |
+          uv run factory-cloud mutation-gate --json \
+            --changed-files-json "${CHANGED_JSON:-[]}"
+
+  layer-4-diff-sast-cross-review:
+    name: "Layer 4: Diff-Scoped Semgrep SAST & Cross-Family Reviewer Gate"
+    needs:
+      - gate-0-governance
+      - layer-2-anti-slop
+      - layer-3-supply-chain-tests-mutation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Validate & run diff-scoped Semgrep rules (<10% FP ruleset)
+        env:
+          CHANGED_JSON: ${{ needs.gate-0-governance.outputs.changed_files_json }}
+        run: |
+          uv run semgrep --config configs/semgrep-rules.yml --validate
+          uv run factory-cloud semgrep-gate --json \
+            --changed-files-json "${CHANGED_JSON:-[]}"
+      - name: Cross-Family Reviewer & LiteLLM Role Separation Gate
+        run: |
+          uv run python - <<'PY'
+          from pathlib import Path
+          from factory_cloud.config import load_and_validate_litellm_config
+          cfg = load_and_validate_litellm_config(Path("configs/litellm_config.yaml"))
+          assert cfg.roles["cross_family_reviewer"].family != cfg.roles["implementer"].family
+          print("cross_family_reviewer gate verified:", cfg.roles["cross_family_reviewer"].family)
+          PY

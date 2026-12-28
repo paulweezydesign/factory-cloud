@@ -1,0 +1,155 @@
+rules:
+  - id: factory-raw-secret-env-read
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Direct raw credential read from environment ($KEY). Sandbox and runtime
+      code must use Pattern A virtual keys or Pattern C UDS brokers instead of
+      ambient provider API keys or GitHub tokens.
+    metadata:
+      category: security
+      law: Law-2
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: os.environ[$KEY]
+          - pattern: os.environ.get($KEY, ...)
+          - pattern: os.getenv($KEY, ...)
+          - pattern: environ[$KEY]
+          - pattern: environ.get($KEY, ...)
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: ^["'](OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GITHUB_TOKEN|GH_TOKEN|AWS_SECRET_ACCESS_KEY)["']$
+
+  - id: factory-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Shell command execution via shell=True or os.system/os.popen is forbidden.
+      Pass an explicit argv list with shell=False.
+    metadata:
+      category: security
+      cwe: CWE-78
+      confidence: HIGH
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)
+      - pattern: subprocess.check_call(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+
+  - id: factory-unsafe-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Dynamic code execution via eval() or exec() is forbidden across factory
+      services and runtime harnesses.
+    metadata:
+      category: security
+      cwe: CWE-95
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: exec(...)
+      - pattern-not: $OBJ.eval(...)
+      - pattern-not: $OBJ.exec(...)
+
+  - id: factory-docker-missing-network-none
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Docker runner invocation must enforce --network=none isolation (Law 2) to
+      block outbound exfiltration and live public package installs.
+    metadata:
+      category: security
+      law: Law-2
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: '["docker", "run", ...]'
+          - pattern: '["sudo", "docker", "run", ...]'
+      - pattern-not: '[..., "--network=none", ...]'
+      - pattern-not: '[..., "--network", "none", ...]'
+
+  - id: factory-docker-missing-network-none-shell
+    languages: [bash]
+    severity: ERROR
+    message: >-
+      Shell docker run command must pass --network=none for sandbox isolation (Law 2).
+    metadata:
+      category: security
+      law: Law-2
+      confidence: HIGH
+    patterns:
+      - pattern-regex: \bdocker\s+run\b[^\n]*
+      - pattern-not-regex: --network(?:=|\s+)none\b
+
+  - id: factory-sql-injection-dynamic-query
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Potential SQL injection: dynamic string interpolation or concatenation
+      passed to SQL execute(). Use parameterized bind variables instead.
+    metadata:
+      category: security
+      cwe: CWE-89
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.execute($SQL + $ARG, ...)
+          - pattern: $CUR.executemany($SQL + $ARG, ...)
+          - pattern: $CUR.execute($SQL % $ARG, ...)
+          - pattern: $CUR.executemany($SQL % $ARG, ...)
+          - pattern: $CUR.execute($SQL.format(...), ...)
+          - pattern: $CUR.executemany($SQL.format(...), ...)
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: (?is).*\b(SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\b.*
+
+  - id: factory-sql-injection-fstring
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Potential SQL injection via f-string query passed to SQL execute(). Use
+      parameterized bind variables instead.
+    metadata:
+      category: security
+      cwe: CWE-89
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.execute($Q, ...)
+          - pattern: $CUR.executemany($Q, ...)
+      - metavariable-pattern:
+          metavariable: $Q
+          pattern: f"...{$X}..."
+      - metavariable-regex:
+          metavariable: $Q
+          regex: (?is).*\b(SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\b.*
+
+  - id: factory-sql-injection-assigned-fstring
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Potential SQL injection via assigned f-string query passed to SQL execute().
+      Use parameterized bind variables instead.
+    metadata:
+      category: security
+      cwe: CWE-89
+      confidence: HIGH
+    patterns:
+      - pattern-inside: |
+          $Q = $FMT
+          ...
+      - pattern-either:
+          - pattern: $CUR.execute($Q, ...)
+          - pattern: $CUR.executemany($Q, ...)
+      - metavariable-pattern:
+          metavariable: $FMT
+          pattern: f"...{$X}..."
+      - metavariable-regex:
+          metavariable: $FMT
+          regex: (?is).*\b(SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\b.*

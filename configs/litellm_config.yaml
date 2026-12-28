@@ -1,0 +1,140 @@
+# Pattern A Out-of-Sandbox Role-Routing Base-URL Proxy Configuration
+# Compatible with ghcr.io/berriai/litellm:main-stable AND factory_cloud Pattern A Gateway
+
+model_list:
+  # 1. COORDINATOR: Frontier reasoning tier (Spec compilation, decomposition, high-pain review)
+  - model_name: coordinator
+    litellm_params:
+      model: anthropic/claude-opus-4-6
+      api_key: os.environ/UPSTREAM_ANTHROPIC_API_KEY
+      cache_control_injection_points:
+        - location: message
+          role: system
+        - location: message
+          index: -2
+    model_info:
+      role: coordinator
+      family: anthropic
+      soft_budget: 5.0
+      max_budget: 15.0
+      team_monthly_budget: 1500.0
+
+  - model_name: coordinator-fallback
+    litellm_params:
+      model: gemini/gemini-3.1-pro-preview
+      api_key: os.environ/UPSTREAM_GEMINI_API_KEY
+      cache_control_injection_points:
+        - location: message
+          role: system
+        - location: message
+          index: -2
+    model_info:
+      role: coordinator
+      family: google
+      soft_budget: 5.0
+      max_budget: 15.0
+      team_monthly_budget: 1500.0
+
+  # 2. IMPLEMENTER: Strong coding tier (Kim et al. Table 12: never weak/lite/mini/haiku/nano)
+  - model_name: implementer
+    litellm_params:
+      model: anthropic/claude-sonnet-4-6
+      api_key: os.environ/UPSTREAM_ANTHROPIC_API_KEY
+      cache_control_injection_points:
+        - location: message
+          role: system
+        - location: message
+          index: -2
+    model_info:
+      role: implementer
+      family: anthropic
+      soft_budget: 5.0
+      max_budget: 15.0
+      team_monthly_budget: 1500.0
+
+  - model_name: implementer-gemini
+    litellm_params:
+      model: gemini/gemini-3.8-flash
+      api_key: os.environ/UPSTREAM_GEMINI_API_KEY
+      cache_control_injection_points:
+        - location: message
+          role: system
+        - location: message
+          index: -2
+    model_info:
+      role: implementer
+      family: google
+      soft_budget: 5.0
+      max_budget: 15.0
+      team_monthly_budget: 1500.0
+
+  # 3. NAVIGATOR: Fast low-cost read-only grep, file indexing & log extraction ONLY
+  #    Escalates to implementer if rolling fallback rate exceeds 20% (0.20)
+  - model_name: navigator
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/UPSTREAM_GEMINI_API_KEY
+    model_info:
+      role: navigator
+      family: google
+      read_only_only: true
+      escalation_fallback_threshold: 0.20
+      soft_budget: 5.0
+      max_budget: 15.0
+      team_monthly_budget: 1500.0
+
+  - model_name: navigator-local
+    litellm_params:
+      model: openai/gemma4-26b
+      api_base: os.environ/LOCAL_LITERT_OR_OLLAMA_URL
+      api_key: "local-no-key"
+    model_info:
+      role: navigator
+      family: google-local
+      read_only_only: true
+
+  # 4. CROSS_FAMILY_REVIEWER: Distinct strong model family from implementer (OpenAI vs Anthropic)
+  - model_name: cross_family_reviewer
+    litellm_params:
+      model: openai/gpt-5.2
+      api_key: os.environ/UPSTREAM_OPENAI_API_KEY
+      cache_control_injection_points:
+        - location: message
+          role: system
+        - location: message
+          index: -2
+    model_info:
+      role: verifier
+      family: openai
+      soft_budget: 5.0
+      max_budget: 15.0
+      team_monthly_budget: 1500.0
+
+router_settings:
+  routing_strategy: simple-shuffle
+  enable_pre_call_checks: true
+  num_retries: 2
+  allowed_fails: 2
+  cooldown_time: 30
+  fallbacks:
+    - coordinator: [coordinator-fallback]
+    - implementer: [implementer-gemini]
+    - navigator: [implementer]
+  context_window_fallbacks:
+    - navigator: [implementer]
+    - implementer: [coordinator]
+  model_group_alias:
+    gemini-3.8-flash: implementer
+
+litellm_settings:
+  drop_params: true
+  modify_params: true
+  callbacks: ["otel"]
+  cache: false
+  max_budget: 1500.0
+  budget_duration: 30d
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/LITELLM_DATABASE_URL
+  store_model_in_db: false

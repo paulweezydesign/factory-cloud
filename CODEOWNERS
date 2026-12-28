@@ -1,0 +1,16 @@
+# Hard External Verification Trust Boundary (Factory Law 1 & Law 8)
+# Coding agents have ZERO write permissions to these paths; Gate 0 & Pattern C UDS
+# pre-push tamper guards block any automated diff touching protected boundaries.
+
+CODEOWNERS                       @factory-platform-owners @factory-security-approvers
+/.github/workflows/**            @factory-platform-owners @factory-security-approvers
+.github/workflows/**             @factory-platform-owners @factory-security-approvers
+/.pre-commit-config.yaml         @factory-platform-owners @factory-security-approvers
+Dockerfile*                      @factory-platform-owners @factory-security-approvers
+docker-compose.yml               @factory-platform-owners @factory-security-approvers
+/configs/                        @factory-platform-owners @factory-security-approvers
+configs/**                       @factory-platform-owners @factory-security-approvers
+/schemas/                        @factory-platform-owners @factory-security-approvers
+schemas/**                       @factory-platform-owners @factory-security-approvers
+/tests/holdout/**                @factory-verification-owners @factory-security-approvers
+tests/holdout/**                 @factory-verification-owners @factory-security-approvers

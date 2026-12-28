@@ -1,0 +1,70 @@
+# Tier 2 Cloud-Native Software Factory Configuration (factory-cloud)
+# Grounded in Factory Laws 1, 2, 4, 6, 8 (software-factory-plan.md)
+
+# --- Loop, PR Size, Supply-Chain & Mutation Back-Pressure Thresholds ---
+max_ci_rounds = 2
+soft_pr_loc = 200
+max_pr_loc = 400
+min_package_age_hours = 24
+critical_mutation_threshold = 0.70
+standard_mutation_threshold = 0.50
+navigator_escalation_threshold = 0.20
+
+# --- Law 1 Hard External Verification Trust-Boundary Protected Globs ---
+protected_path_globs = [
+  ".github/workflows/**",
+  ".github/actions/**",
+  "CODEOWNERS",
+  ".github/CODEOWNERS",
+  "docs/CODEOWNERS",
+  "Dockerfile*",
+  "docker-compose*.yml",
+  ".pre-commit-config.yaml",
+  "configs/semgrep-rules.yml",
+  "tests/holdout/**",
+  "src/factory_cloud/service/backpressure/ast_linters.py",
+]
+
+# --- Layer 3 Diff-Scoped Mutation Critical Paths (>= 70% kill rate) ---
+critical_path_globs = [
+  "src/factory_cloud/types/handoff.py",
+  "src/factory_cloud/config/litellm_validator.py",
+  "src/factory_cloud/service/gateway/**",
+  "src/factory_cloud/service/backpressure/supply_chain.py",
+  "src/factory_cloud/service/backpressure/quality_gates.py",
+  "src/factory_cloud/runtime/durable_workflow.py",
+]
+
+# --- Law 2 Pattern C Host GitHub App UDS Broker Allowlists & Denylists ---
+allowed_repos = [
+  "factory-org/factory-cloud",
+  "acme/payments-api",
+]
+
+allowed_branch_patterns = [
+  "^factory/[A-Za-z0-9._/-]+$",
+]
+
+denied_branches = [
+  "main",
+  "master",
+  "trunk",
+  "develop",
+  "staging",
+  "production",
+  "prod",
+  "release/*",
+  "hotfix/*",
+  "refs/tags/*",
+]
+
+allowed_channels = [
+  "#factory-alerts",
+  "#factory-prs",
+]
+
+# --- Durable State, Out-of-Sandbox Proxies & Hermetic Runner Image ---
+database_url = "postgresql://factory@127.0.0.1:5432/factory_cloud"
+uds_socket_path = "/run/factory/github-broker.sock"
+proxy_base_url = "http://127.0.0.1:4000"
+runner_image = "factory-cloud-runner:py312"

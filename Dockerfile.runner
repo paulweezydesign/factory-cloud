@@ -1,0 +1,30 @@
+FROM mirror.gcr.io/library/python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    UV_CACHE_DIR=/tmp/uv-cache \
+    RUFF_CACHE_DIR=/tmp/ruff-cache \
+    HOME=/home/runner
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir \
+       uv==0.13.9 \
+       pytest==9.2.0 \
+       hypothesis==6.179.0 \
+       ruff==0.17.8 \
+       mypy==2.5.0 \
+       pydantic==2.14.4 \
+       pyyaml==6.0.5 \
+       jsonschema==4.25.1 \
+    && git config --system --add safe.directory '*'
+
+RUN groupadd --gid 1000 runner \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash runner \
+    && mkdir -p /workspace \
+    && chown 1000:1000 /workspace
+
+WORKDIR /workspace
+USER runner

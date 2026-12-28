@@ -1,0 +1,77 @@
+# OTel Collector configuration bridging :4317 (gRPC) / :4318 (HTTP)
+# Scrubs Authorization/API-key attributes and fans out to Langfuse v3 + JSONL file
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: "0.0.0.0:4317"
+      http:
+        endpoint: "0.0.0.0:4318"
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  attributes/scrub_auth:
+    actions:
+      - key: authorization
+        action: update
+        value: "[REDACTED]"
+      - key: Authorization
+        action: update
+        value: "[REDACTED]"
+      - key: http.request.header.authorization
+        action: update
+        value: "[REDACTED]"
+      - key: x-api-key
+        action: update
+        value: "[REDACTED]"
+      - key: x-goog-api-key
+        action: update
+        value: "[REDACTED]"
+
+  redaction/scrub_secrets:
+    allow_all_keys: true
+    blocked_values:
+      - "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+"
+      - "sk-[A-Za-z0-9_-]{6,}"
+      - "AIza[A-Za-z0-9_-]{8,}"
+      - "gh[pousr]_[A-Za-z0-9_]{6,}"
+    summary: silent
+
+  batch:
+    timeout: 2s
+    send_batch_size: 256
+
+exporters:
+  otlphttp/langfuse:
+    endpoint: "http://langfuse-web:3000/api/public/otel"
+    headers:
+      Authorization: "Basic ${env:LANGFUSE_OTEL_BASIC_AUTH}"
+    compression: none
+    retry_on_failure:
+      enabled: true
+      initial_interval: 2s
+      max_interval: 30s
+      max_elapsed_time: 120s
+
+  file/jsonl:
+    path: /var/log/otel/factory-traces.jsonl
+    append: true
+
+service:
+  pipelines:
+    traces:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - attributes/scrub_auth
+        - redaction/scrub_secrets
+        - batch
+      exporters:
+        - otlphttp/langfuse
+        - file/jsonl

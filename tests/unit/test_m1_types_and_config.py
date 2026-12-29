@@ -603,6 +603,7 @@ def test_canonical_factory_toml_defaults_and_no_tmp_socket() -> None:
     assert settings.standard_mutation_threshold == 0.50
     assert settings.navigator_escalation_threshold == 0.20
     assert ".github/workflows/**" in settings.protected_path_globs
+    assert ".circleci/**" in settings.protected_path_globs
     assert "CODEOWNERS" in settings.protected_path_globs
     assert "main" in settings.denied_branches and "master" in settings.denied_branches
     assert settings.uds_socket_path == "/run/factory/github-broker.sock"

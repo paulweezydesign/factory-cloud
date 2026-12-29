@@ -14,6 +14,7 @@ navigator_escalation_threshold = 0.20
 protected_path_globs = [
   ".github/workflows/**",
   ".github/actions/**",
+  ".circleci/**",
   "CODEOWNERS",
   ".github/CODEOWNERS",
   "docs/CODEOWNERS",

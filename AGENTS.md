@@ -30,7 +30,7 @@ types (0) -> config (1) -> repo (2) -> service (3: gateway | backpressure) -> ru
 
 ## 4. Hard External Verification Trust Boundary (Law 1 — Read-Only to Coding Agents)
 Coding agents have **ZERO write permissions** to verification, policy, and build definitions:
-- `.github/workflows/**`, `CODEOWNERS`, `.pre-commit-config.yaml`
+- `.github/workflows/**`, `.circleci/**`, `CODEOWNERS`, `.pre-commit-config.yaml`
 - `Dockerfile*`, `docker-compose.yml`, `configs/**`, `schemas/**`, `tests/holdout/**`, `tests/e2e/**`
 Any automated diff touching these paths fails closed (`403 TAMPER_GUARD_VIOLATION` / Gate 0 block).
 

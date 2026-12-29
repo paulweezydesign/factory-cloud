@@ -24,6 +24,7 @@ from factory_cloud.config.litellm_validator import ConfigValidationError
 DEFAULT_PROTECTED_PATH_GLOBS: tuple[str, ...] = (
     ".github/workflows/**",
     ".github/actions/**",
+    ".circleci/**",
     "CODEOWNERS",
     ".github/CODEOWNERS",
     "docs/CODEOWNERS",

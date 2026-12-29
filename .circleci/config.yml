@@ -1,0 +1,179 @@
+version: 2.1
+
+executors:
+  py312:
+    docker:
+      - image: cimg/python:3.12
+
+commands:
+  setup_env:
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - uv-v1-{{ checksum "uv.lock" }}
+      - run:
+          name: Install uv and sync frozen environment
+          command: |
+            if ! command -v uv >/dev/null 2>&1; then
+              curl -LsSf https://astral.sh/uv/install.sh | sh
+            fi
+            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$BASH_ENV"
+            export PATH="$HOME/.local/bin:$PATH"
+            uv sync --frozen
+      - save_cache:
+          key: uv-v1-{{ checksum "uv.lock" }}
+          paths:
+            - .venv
+
+  pr_context:
+    steps:
+      - run:
+          name: Resolve changed files, diff LOC, and PR labels
+          command: |
+            git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1 || true
+            BASE=""
+            if [ "${CIRCLE_BRANCH:-}" != "main" ] && git rev-parse --verify origin/main >/dev/null 2>&1; then
+              BASE="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+            fi
+            if [ -z "${BASE}" ] && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE="$(git rev-parse HEAD~1)"
+            fi
+            if [ -n "${BASE}" ]; then
+              FILES_RAW="$(git diff --name-only "${BASE}" HEAD)"
+              DIFF_LOC="$(git diff --numstat "${BASE}" HEAD | awk '$1 ~ /^[0-9]+$/ {a+=$1} $2 ~ /^[0-9]+$/ {d+=$2} END {print a+d+0}')"
+            else
+              FILES_RAW="$(git diff-tree --no-commit-id --name-only -r HEAD)"
+              DIFF_LOC="$(git show --numstat --format= HEAD | awk '$1 ~ /^[0-9]+$/ {a+=$1} $2 ~ /^[0-9]+$/ {d+=$2} END {print a+d+0}')"
+            fi
+            CHANGED_JSON="$(printf '%s\n' "${FILES_RAW}" | jq -R -s -c 'split("\n")[:-1] | map(select(length > 0))')"
+            AUTH_ARGS=()
+            [ -n "${GITHUB_TOKEN:-}" ] && AUTH_ARGS=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+            LABELS_JSON="[]"
+            HAS_PR="0"
+            PR_AUTHOR=""
+            if [ -n "${CIRCLE_PULL_REQUEST:-}" ]; then
+              PR_NUM="${CIRCLE_PULL_REQUEST##*/}"
+              HAS_PR="1"
+              API_URL="https://api.github.com/repos/${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME}/pulls/${PR_NUM}"
+              PR_JSON="$(curl -fsSL "${AUTH_ARGS[@]}" "${API_URL}" 2>/dev/null || echo '{}')"
+              LABELS_JSON="$(printf '%s' "${PR_JSON}" | jq -c '[(.labels // [])[].name]' 2>/dev/null || echo '[]')"
+              PR_AUTHOR="$(printf '%s' "${PR_JSON}" | jq -r '.user.login // ""' 2>/dev/null || true)"
+            elif [ -n "${CIRCLE_PROJECT_USERNAME:-}" ] && [ -n "${CIRCLE_SHA1:-}" ]; then
+              COMMIT_PRS_URL="https://api.github.com/repos/${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME}/commits/${CIRCLE_SHA1}/pulls"
+              PRS_JSON="$(curl -fsSL "${AUTH_ARGS[@]}" "${COMMIT_PRS_URL}" 2>/dev/null || echo '[]')"
+              if [ "$(printf '%s' "${PRS_JSON}" | jq 'length' 2>/dev/null || echo 0)" -gt 0 ]; then
+                HAS_PR="1"
+                LABELS_JSON="$(printf '%s' "${PRS_JSON}" | jq -c '[.[0].labels[].name]')"
+                PR_AUTHOR="$(printf '%s' "${PRS_JSON}" | jq -r '.[0].user.login // ""')"
+              fi
+            fi
+            AUTHOR_FLAG="--human-author"
+            case "${CIRCLE_BRANCH:-}" in
+              factory/*) AUTHOR_FLAG="--is-agent-author" ;;
+            esac
+            case "${PR_AUTHOR}" in
+              *bot*|*\[bot\]) AUTHOR_FLAG="--is-agent-author" ;;
+            esac
+            python3 -c '
+            import os, shlex, sys
+            pairs = {
+                "CHANGED_FILES_JSON": sys.argv[1],
+                "DIFF_LOC": sys.argv[2],
+                "PR_LABELS_JSON": sys.argv[3],
+                "AUTHOR_FLAG": sys.argv[4],
+            }
+            with open(os.environ["BASH_ENV"], "a", encoding="utf-8") as f:
+                for k, v in pairs.items():
+                    f.write(f"export {k}={shlex.quote(v)}\n")
+            ' "${CHANGED_JSON}" "${DIFF_LOC}" "${LABELS_JSON}" "${AUTHOR_FLAG}"
+
+jobs:
+  gate-0-governance:
+    executor: py312
+    steps:
+      - setup_env
+      - pr_context
+      - run:
+          name: Run Gate 0 Governance Checks
+          command: |
+            uv run factory-cloud check-pr-gates \
+              --changed-files-json "${CHANGED_FILES_JSON}" \
+              --diff-loc "${DIFF_LOC}" \
+              --labels-json "${PR_LABELS_JSON}" \
+              ${AUTHOR_FLAG} \
+              --json
+
+  layer-1-static-arch:
+    executor: py312
+    steps:
+      - setup_env
+      - run:
+          name: Run Gitleaks Secret Scan
+          command: |
+            ARCH="x64"
+            [ "$(uname -m)" = "aarch64" ] && ARCH="arm64"
+            mkdir -p "$HOME/.local/bin"
+            curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_${ARCH}.tar.gz" \
+              | tar -xz -C "$HOME/.local/bin" gitleaks
+            gitleaks detect --source . --no-banner --redact --verbose
+      - run:
+          name: Run Ruff, MyPy Strict, and Architecture Linter
+          command: |
+            uv run ruff check src tests
+            uv run mypy --strict src
+            uv run factory-cloud lint-arch --json
+
+  layer-2-anti-slop:
+    executor: py312
+    steps:
+      - setup_env
+      - run:
+          name: Run AST Anti-Slop Linter and AGENTS.md Size Check
+          command: |
+            uv run factory-cloud lint-slop --path AGENTS.md --path src --path tests --json
+            LINES="$(wc -l < AGENTS.md)"
+            echo "AGENTS.md lines: ${LINES}"
+            [ "${LINES}" -lt 100 ]
+
+  layer-3-supply-chain-tests-mutation:
+    executor: py312
+    steps:
+      - setup_env
+      - pr_context
+      - run:
+          name: Run Supply Chain Check, Unit/Property/Holdout Tests, and Diff Mutation Gate
+          command: |
+            uv run factory-cloud check-supply-chain --json --labels-json "${PR_LABELS_JSON}"
+            uv run pytest --basetemp=.pytest_tmp tests/unit tests/property tests/holdout -q
+            uv run factory-cloud mutation-gate --json --changed-files-json "${CHANGED_FILES_JSON}"
+
+  layer-4-diff-sast-cross-review:
+    executor: py312
+    steps:
+      - setup_env
+      - pr_context
+      - run:
+          name: Validate Semgrep Rules, Run Diff Semgrep Gate, and Verify Cross-Family Review
+          command: |
+            uv run semgrep --config configs/semgrep-rules.yml --validate
+            uv run factory-cloud semgrep-gate --json --changed-files-json "${CHANGED_FILES_JSON}"
+            uv run python -c "from pathlib import Path; from factory_cloud.config import load_and_validate_litellm_config; cfg = load_and_validate_litellm_config(Path('configs/litellm_config.yaml')); assert cfg.roles['cross_family_reviewer'].family != cfg.roles['implementer'].family"
+
+workflows:
+  factory-backpressure:
+    jobs:
+      - gate-0-governance
+      - layer-1-static-arch:
+          requires:
+            - gate-0-governance
+      - layer-2-anti-slop:
+          requires:
+            - gate-0-governance
+      - layer-3-supply-chain-tests-mutation:
+          requires:
+            - layer-1-static-arch
+            - layer-2-anti-slop
+      - layer-4-diff-sast-cross-review:
+          requires:
+            - layer-3-supply-chain-tests-mutation
